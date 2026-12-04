@@ -47,6 +47,7 @@ typedef struct erow {
 struct editorConfig {
 	int cx, cy;
 	int rowOff;
+	int colOff;
 	int screenrows;
 	int screencols;
 	int numrows;
@@ -240,6 +241,12 @@ void editorScroll () {
 	if (E.cy >= E.rowOff + E.screenrows) {
 		E.rowOff = E.cy - E.screenrows + 1;
 	}
+	if (E.cx < E.colOff) {
+		E.colOff = E.cx;
+	}
+	if (E.cy >= E.colOff + E.screencols) {
+		E.colOff = E.cx - E.screencols + 1;
+	}
 }
 
 
@@ -270,9 +277,10 @@ void editorDrawRows(struct Buffer *buffer) {
 		
 			// int len = E.row.size;
 			// if (len > E.screencols) len = E.screencols;
-			int len = E.row[filerow].size;
+			int len = E.row[filerow].size - E.colOff;
+			if (len < 0) len = 0;
 			if (len > E.screencols) len = E.screencols;
-			bufferAppend (buffer, E.row[filerow].chars, len);
+			bufferAppend (buffer, &E.row[filerow].chars[E.colOff], len);
 		}
 
 
@@ -312,9 +320,9 @@ void editorMoveCursor (int key) {
 			}
 			break;
 		case ARROW_RIGHT:
-			if (E.cx != E.screencols - 1) {
+			// if (E.cx != E.screencols - 1) {
 				E.cx++;
-			}
+			// }
 			break;
 		case ARROW_UP:
 			if (E.cy != 0) {
@@ -369,6 +377,7 @@ void initEditor () {
 	E.cx = 0;
 	E.cy = 0;
 	E.rowOff = 0;
+	E.colOff = 0;
 	E.numrows = 0;
 	E.row = NULL;
 	
