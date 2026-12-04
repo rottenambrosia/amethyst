@@ -46,7 +46,7 @@ typedef struct erow {
 //original flags data
 struct editorConfig {
 	int cx, cy;
-	int rowoff;
+	int rowOff;
 	int screenrows;
 	int screencols;
 	int numrows;
@@ -218,7 +218,7 @@ struct Buffer {
 
 //Buffer Append func
 void bufferAppend (struct Buffer *buffer, const char *s, int len) {
-	char *new = realloc (buffer->b, buffer->len + len);
+	char* new = realloc (buffer->b, buffer->len + len);
 	
 	if (new == NULL) return;
 	memcpy (&new[buffer->len], s, len);
@@ -232,12 +232,24 @@ void bufferFree (struct Buffer *buffer) {
 }
 
 /*** Output ***/
+
+void editorScroll () {
+	if (E.cy < E.rowOff) {
+		E.rowOff = E.cy;
+	} 
+	if (E.cy >= E.rowOff + E.screenrows) {
+		E.rowOff = E.cy - E.screenrows + 1;
+	}
+}
+
+
 void editorDrawRows(struct Buffer *buffer) {
 	int y;
 
 	for (y = 0; y < E.screenrows; y++) {
-		
-		if (y >= E.numrows) {
+		int filerow = y + E.rowOff;
+
+		if (filerow >= E.numrows) {
 			if (E.numrows == 0 && y == E.screenrows / 5) {
 				char welcome[80];
 				int welcome_len = snprintf(welcome, sizeof(welcome), 
@@ -258,9 +270,9 @@ void editorDrawRows(struct Buffer *buffer) {
 		
 			// int len = E.row.size;
 			// if (len > E.screencols) len = E.screencols;
-			int len = E.row[y].size;
+			int len = E.row[filerow].size;
 			if (len > E.screencols) len = E.screencols;
-			bufferAppend (buffer, E.row[y].chars, len);
+			bufferAppend (buffer, E.row[filerow].chars, len);
 		}
 
 
@@ -271,6 +283,8 @@ void editorDrawRows(struct Buffer *buffer) {
 }
 
 void editorRefreshScreen () {
+	editorScroll();
+
 	struct Buffer buff = BUFF_INIT;
 	
 	bufferAppend(&buff, "\x1b[?25l", 6);	
@@ -279,7 +293,7 @@ void editorRefreshScreen () {
 	editorDrawRows(&buff);
 	
 	char buf[32];
-	snprintf(buf, sizeof(buf), "\x1b[%d;%dH", E.cy + 1, E.cx + 1);
+	snprintf(buf, sizeof(buf), "\x1b[%d;%dH", (E.cy - E.rowOff) + 1, E.cx + 1);
 	bufferAppend(&buff, buf, strlen(buf));	
 
 	bufferAppend(&buff, "\x1b[?25h", 6);
@@ -308,7 +322,7 @@ void editorMoveCursor (int key) {
 			}
 			break;
 		case ARROW_DOWN:
-			if (E.cy != E.screenrows - 1) {
+			if (E.cy < E.numrows) {
 				E.cy++;
 			}
 			break;
@@ -354,7 +368,7 @@ void initEditor () {
 	
 	E.cx = 0;
 	E.cy = 0;
-	E.rowoff = 0;
+	E.rowOff = 0;
 	E.numrows = 0;
 	E.row = NULL;
 	
