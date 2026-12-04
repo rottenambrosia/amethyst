@@ -6,6 +6,10 @@
  */
 
 /*** Importing libraries ***/
+#define _DEFAULT_SOURCE
+#define _BSD_SOURCE
+#define _GNU_SOURCE
+// following header files use the above macros to decide what feature to use
 #include <unistd.h>
 #include <termios.h>
 #include <stdlib.h>
@@ -21,7 +25,7 @@
 #define BUFF_INIT {NULL, 0}
 #define AMETHYST_VER "0.0.1"
 
-enum editorKey {
+enum editorKey {	
 	ARROW_LEFT = 1000,
 	ARROW_RIGHT,
 	ARROW_UP,
@@ -42,10 +46,11 @@ typedef struct erow {
 //original flags data
 struct editorConfig {
 	int cx, cy;
+	int rowoff;
 	int screenrows;
 	int screencols;
 	int numrows;
-	erow row;
+	erow *row;
 	struct termios orig_termios;
 };
 
@@ -74,7 +79,7 @@ void enableRawMode () {
 	BRKINT -> Break condition similar to SIGINT (Ctrl + C)
 	INPCK -> Enables parity checking, not for modern terminal ecosystems
 	ISTRIP -> Strips (Resets) the 8th bit of each input byte to be stripped (Prolly already off)
-	IXON -> Ctrl + V/O 
+	IXON -> Software Flow Control Flags (Ctrl + S / Q)
 	*/
 	raw.c_iflag &= ~(BRKINT | ICRNL | INPCK | ISTRIP | IXON);
 	
@@ -86,14 +91,14 @@ void enableRawMode () {
 	
 	/*
 	--- CONTROL FLAGS ---
-	CS8 -> Not a flag, a bit mask with multiple bits : sets character size to 8 bytes (default in most cases)
+	CS8 -> Not a flag, a bit mask with multiple bits : sets character size to 8 bits (default in most cases)
 	*/
 	raw.c_cflag |= (CS8);
 	
 	/*
 	--- LOCAL FLAGS ---
 	ECHO -> Showing what you're typing on the terminal (Raw Mode)
-	IEXTEN -> Software Flow Control Flags (Ctrl + S / Q)
+	IEXTEN -> Ctrl + V/O 
 	ICANON -> Canonical/ cooking mode
 	ISIG -> Signal flags (Termination/ Suspension)
 	*/
@@ -118,12 +123,12 @@ int editorReadKey () {
 	if (c == '\x1b') {
 		char seq[3];
 
-		if (read(STDOUT_FILENO, &seq[0], 1) != 1) return '\x1b';
-		if (read(STDOUT_FILENO, &seq[1], 1) != 1) return '\x1b';
+		if (read(STDIN_FILENO, &seq[0], 1) != 1) return '\x1b';
+		if (read(STDIN_FILENO, &seq[1], 1) != 1) return '\x1b';
 
 		if (seq[0] == '[') {
 			if (seq[1] >= '0' && seq[1] <= '9') {
-				if (read(STDOUT_FILENO, &seq[2], 1) != -1) return '\x1b';
+				if (read(STDIN_FILENO, &seq[2], 1) != 1) return '\x1b';
 				if (seq[2] == '~') {
 					switch (seq[1]) {
 						case '1' : return HOME_KEY;
@@ -139,8 +144,8 @@ int editorReadKey () {
 				switch (seq[1]) {
 					case 'A' : return ARROW_UP;
 					case 'B' : return ARROW_DOWN;
-					case 'C' : return ARROW_LEFT;
-					case 'D' : return ARROW_RIGHT;
+					case 'C' : return ARROW_RIGHT;
+					case 'D' : return ARROW_LEFT;
 					case 'H': return HOME_KEY;
                     case 'F': return END_KEY;
 				}
@@ -170,8 +175,42 @@ int getWindowSize (int *rows, int *cols) {
 	}
 }
 
-/*** Appending Buffer for Write ***/
+/*** Row Operations ***/
+void editorAppendRow(char *s, size_t len) {
+	E.row = realloc(E.row, sizeof(erow) * (E.numrows + 1));
+	
+	int at = E.numrows;
+	E.row[at].size = len;
+	E.row[at].chars = malloc(len + 1);
+	memcpy(E.row[at].chars, s, len);
+	E.row[at].chars[len] = '\0';
+	E.numrows++;
+}
 
+/*** File I/O ***/
+void editorOpen (char *filename) {
+	//char *line = "Hello World!";
+	//ssize_t linelen = 12;
+	FILE *fp = fopen(filename, "r");
+	if (!fp) die("Failed to Open File");
+
+	char *line = NULL;
+	size_t linecap = 0;
+	ssize_t linelen;
+	// linelen = getline(&line, &linecap, fp);
+	// if (linelen != -1) {
+	while ((linelen = getline(&line, &linecap, fp)) != -1) {
+		while (linelen > 0 && (line[linelen - 1] == '\n' || line[linelen - 1] == '\r'))
+			linelen--;
+
+		editorAppendRow(line, linelen);
+
+	}
+	free(line);
+	fclose(fp);
+}
+
+/*** Appending Buffer for Write ***/
 struct Buffer {
 	char *b;
 	int len;
@@ -198,22 +237,33 @@ void editorDrawRows(struct Buffer *buffer) {
 
 	for (y = 0; y < E.screenrows; y++) {
 		
-		if (y == E.screenrows / 5) {
-			char welcome[80];
-			int welcome_len = snprintf(welcome, sizeof(welcome), 
-					"\e[1;3;38;2;153;102;204mAmethyst Editor\e[0m --ver%s", AMETHYST_VER);
-			if (welcome_len > E.screencols) welcome_len = E.screencols;
-			
-			int padding = (E.screencols - welcome_len) / 2;
-			if (padding) {
-				bufferAppend(buffer, ">", 1);
-				padding--;
-			} while (padding--) bufferAppend(buffer, " ", 1);
-			
-			bufferAppend (buffer, welcome, welcome_len);
-		} else {		
-			bufferAppend (buffer, ">", 1);
+		if (y >= E.numrows) {
+			if (E.numrows == 0 && y == E.screenrows / 5) {
+				char welcome[80];
+				int welcome_len = snprintf(welcome, sizeof(welcome), 
+						"\e[1;3;38;2;153;102;204mAmethyst Editor\e[0m --ver%s", AMETHYST_VER);
+				if (welcome_len > E.screencols) welcome_len = E.screencols;
+				
+				int padding = (E.screencols - welcome_len) / 2;
+				if (padding) {
+					bufferAppend(buffer, ">", 1);
+					padding--;
+				} while (padding--) bufferAppend(buffer, " ", 1);
+
+				bufferAppend (buffer, welcome, welcome_len);
+			} else {		
+				bufferAppend (buffer, ">", 1);
+			}
+		} else {
+		
+			// int len = E.row.size;
+			// if (len > E.screencols) len = E.screencols;
+			int len = E.row[y].size;
+			if (len > E.screencols) len = E.screencols;
+			bufferAppend (buffer, E.row[y].chars, len);
 		}
+
+
 		bufferAppend (buffer, "\x1b[K", 3);
 		//write(STDOUT_FILENO, "~", 1);
 		if (y < E.screenrows - 1) bufferAppend (buffer, "\r\n", 2); //write(STDOUT_FILENO, "\r\n", 2);
@@ -229,7 +279,7 @@ void editorRefreshScreen () {
 	editorDrawRows(&buff);
 	
 	char buf[32];
-	snprintf(buf, sizeof(buf), "\x1b[%d,%dH", E.cx + 1, E.cy + 1);
+	snprintf(buf, sizeof(buf), "\x1b[%d;%dH", E.cy + 1, E.cx + 1);
 	bufferAppend(&buff, buf, strlen(buf));	
 
 	bufferAppend(&buff, "\x1b[?25h", 6);
@@ -254,12 +304,12 @@ void editorMoveCursor (int key) {
 			break;
 		case ARROW_UP:
 			if (E.cy != 0) {
-				E.cy++;
+				E.cy--;
 			}
 			break;
 		case ARROW_DOWN:
 			if (E.cy != E.screenrows - 1) {
-				E.cy--;
+				E.cy++;
 			}
 			break;
 	}
@@ -304,14 +354,20 @@ void initEditor () {
 	
 	E.cx = 0;
 	E.cy = 0;
+	E.rowoff = 0;
 	E.numrows = 0;
+	E.row = NULL;
 	
 	if (getWindowSize(&E.screenrows, &E.screencols) == -1) die("Windows Size get failed");
 }
 
-int main () {
+int main (int argc, char *argv[]) {
 	enableRawMode();
 	initEditor();
+	
+	if(argc >= 2) {
+		editorOpen(argv[1]);
+	}
 
 	while (1) {
 		editorRefreshScreen();
