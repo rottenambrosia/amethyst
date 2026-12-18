@@ -23,7 +23,7 @@
 /*** Definitions ***/
 #define CTRL_KEY(k) ((k) & 0x1f)
 #define BUFF_INIT {NULL, 0}
-#define AMETHYST_VER "0.0.1"
+#define AMETHYST_VER "pre-rel"
 
 enum editorKey {	
 	ARROW_LEFT = 1000,
@@ -40,7 +40,9 @@ enum editorKey {
 /*** Data ***/
 typedef struct erow {
 	int size;
+	int rsize;
 	char *chars;
+	char *render;
 } erow;
 
 //original flags data
@@ -177,6 +179,20 @@ int getWindowSize (int *rows, int *cols) {
 }
 
 /*** Row Operations ***/
+
+void editorUpdateRow(erow *row) {
+	free(row->render);
+	row->render = malloc(row->size + 1);
+
+	int j;
+	int idx = 0;
+	for (j = 0; j < row->size; j++) {
+		row->render[idx++] = row->chars[j];
+	}
+	row->render[idx] = '\0';
+	row->size = idx;
+}
+
 void editorAppendRow(char *s, size_t len) {
 	E.row = realloc(E.row, sizeof(erow) * (E.numrows + 1));
 	
@@ -185,6 +201,10 @@ void editorAppendRow(char *s, size_t len) {
 	E.row[at].chars = malloc(len + 1);
 	memcpy(E.row[at].chars, s, len);
 	E.row[at].chars[len] = '\0';
+
+	E.row[at].rsize = 0;
+	E.row[at].render = NULL;
+
 	E.numrows++;
 }
 
@@ -301,7 +321,12 @@ void editorRefreshScreen () {
 	editorDrawRows(&buff);
 	
 	char buf[32];
-	snprintf(buf, sizeof(buf), "\x1b[%d;%dH", (E.cy - E.rowOff) + 1, E.cx + 1);
+	snprintf(buf,
+		sizeof(buf),
+		"\x1b[%d;%dH",
+		(E.cy - E.rowOff) + 1,
+		(E.cx - E.colOff) + 1
+		);
 	bufferAppend(&buff, buf, strlen(buf));	
 
 	bufferAppend(&buff, "\x1b[?25h", 6);
@@ -313,16 +338,24 @@ void editorRefreshScreen () {
 /*** Input ***/
 
 void editorMoveCursor (int key) {
+	erow *row = (E.cy >= E.numrows) ? NULL : &E.row[E.cy];
+
 	switch (key) {
 		case ARROW_LEFT:
 			if (E.cx != 0) {
 				E.cx--;
+			} else if (E.cy > 0) {
+				E.cy--;
+				E.cx = E.row[E.cy].size;
 			}
 			break;
 		case ARROW_RIGHT:
-			// if (E.cx != E.screencols - 1) {
+			if (row && E.cx < row->size) {
 				E.cx++;
-			// }
+			} else if (row && E.cx == row->size) {
+				E.cy++;
+				E.cx = 0;
+			}
 			break;
 		case ARROW_UP:
 			if (E.cy != 0) {
@@ -335,6 +368,10 @@ void editorMoveCursor (int key) {
 			}
 			break;
 	}
+
+	row = (E.cy >= E.numrows) ? NULL : &E.row[E.cy];
+	int rowLen = row ? row->size : 0;
+	if (E.cx > rowLen) E.cx = rowLen;
 }
 
 void editorProcessKeypress () {
