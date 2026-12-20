@@ -23,7 +23,8 @@
 /*** Definitions ***/
 #define CTRL_KEY(k) ((k) & 0x1f)
 #define BUFF_INIT {NULL, 0}
-#define AMETHYST_VER "pre-rel"
+#define AMETHYST_VER " fuck no"
+#define AMETHYST_TAB_STOP 8
 
 enum editorKey {	
 	ARROW_LEFT = 1000,
@@ -48,6 +49,7 @@ typedef struct erow {
 //original flags data
 struct editorConfig {
 	int cx, cy;
+	int rx;
 	int rowOff;
 	int colOff;
 	int screenrows;
@@ -180,17 +182,38 @@ int getWindowSize (int *rows, int *cols) {
 
 /*** Row Operations ***/
 
-void editorUpdateRow(erow *row) {
-	free(row->render);
-	row->render = malloc(row->size + 1);
+int editorRowCxToRx (erow *row, int cx) {
+	int rx = 0;
+	int j = 0;
+	for (j = 0; j < cx; j++) {
+		if (row->chars[j] == '\t') {
+			rx += (AMETHYST_TAB_STOP - 1) - (rx % AMETHYST_TAB_STOP);
+			rx++;
+		}
+	} return rx;
+}
 
+void editorUpdateRow(erow *row) {
+	int tabs = 0;
 	int j;
+
+	for (j = 0; j < row->size; j++) {
+		if (row->chars[j] == '\t') tabs++;
+	}
+	free(row->render);
+	row->render = malloc(row->size + tabs * (AMETHYST_TAB_STOP - 1) + 1);
+
 	int idx = 0;
 	for (j = 0; j < row->size; j++) {
-		row->render[idx++] = row->chars[j];
+		if (row->chars[j] == '\t') {
+			row->render[idx++] = ' ';
+			while (idx % AMETHYST_TAB_STOP != 0) row->render[idx++] = ' ';
+		} else {
+			row->render[idx++] = row->chars[j];
+		}
 	}
 	row->render[idx] = '\0';
-	row->size = idx;
+	row->rsize = idx;
 }
 
 void editorAppendRow(char *s, size_t len) {
@@ -204,6 +227,7 @@ void editorAppendRow(char *s, size_t len) {
 
 	E.row[at].rsize = 0;
 	E.row[at].render = NULL;
+	editorUpdateRow(&E.row[at]);
 
 	E.numrows++;
 }
@@ -255,17 +279,22 @@ void bufferFree (struct Buffer *buffer) {
 /*** Output ***/
 
 void editorScroll () {
+	E.rx = E.cx;
+	if (E.cy < E.numrows) {
+		E.rx = editorRowCxToRx(&E.row[E.cy], E.cx);
+	}
+
 	if (E.cy < E.rowOff) {
 		E.rowOff = E.cy;
 	} 
 	if (E.cy >= E.rowOff + E.screenrows) {
 		E.rowOff = E.cy - E.screenrows + 1;
 	}
-	if (E.cx < E.colOff) {
-		E.colOff = E.cx;
+	if (E.rx < E.colOff) {
+		E.colOff = E.rx;
 	}
-	if (E.cy >= E.colOff + E.screencols) {
-		E.colOff = E.cx - E.screencols + 1;
+	if (E.rx >= E.colOff + E.screencols) {
+		E.colOff = E.rx - E.screencols + 1;
 	}
 }
 
@@ -297,10 +326,10 @@ void editorDrawRows(struct Buffer *buffer) {
 		
 			// int len = E.row.size;
 			// if (len > E.screencols) len = E.screencols;
-			int len = E.row[filerow].size - E.colOff;
+			int len = E.row[filerow].rsize - E.colOff;
 			if (len < 0) len = 0;
 			if (len > E.screencols) len = E.screencols;
-			bufferAppend (buffer, &E.row[filerow].chars[E.colOff], len);
+			bufferAppend (buffer, &E.row[filerow].render[E.colOff], len);
 		}
 
 
@@ -325,7 +354,7 @@ void editorRefreshScreen () {
 		sizeof(buf),
 		"\x1b[%d;%dH",
 		(E.cy - E.rowOff) + 1,
-		(E.cx - E.colOff) + 1
+		(E.rx - E.colOff) + 1
 		);
 	bufferAppend(&buff, buf, strlen(buf));	
 
@@ -386,6 +415,13 @@ void editorProcessKeypress () {
 		case PAGE_UP :
 		case PAGE_DOWN :
 		{
+			if (c == PAGE_UP) {
+				E.cy = E.rowOff;
+			} else if (c == PAGE_DOWN) {
+				E.cy = E.rowOff + E.screenrows - 1;
+				if (E.cy > E.numrows) E.cy = E.numrows;
+			}
+
 			int times = E.screenrows;
 			while (times--) {
 				editorMoveCursor(c == PAGE_UP ? ARROW_UP : ARROW_DOWN);
@@ -413,6 +449,7 @@ void initEditor () {
 	
 	E.cx = 0;
 	E.cy = 0;
+	E.rx = 0;
 	E.rowOff = 0;
 	E.colOff = 0;
 	E.numrows = 0;
